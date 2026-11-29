@@ -4,10 +4,11 @@
 # 用法（管理员 PowerShell）：
 #   powershell -ExecutionPolicy Bypass -File install-windows.ps1 -Url https://github.com/snowylove666-tech/lanbridge/releases/download/v2.2.0/LanBridge.exe -Sha256 <哈希>
 #   powershell -ExecutionPolicy Bypass -File install-windows.ps1 -Exe C:\路径\LanBridge.exe
-# 选项：-Port 49330  -PoolMB 1024（小云大小，0 关掉）  -MaxMB 300（单次上限）  -Uninstall
+# 选项：-Port 49330  -PoolMB 1024（小云大小，0 关掉）  -MaxMB 300（单次上限）  -SpaceMB 200（每组最多，0 不限）  -FileMB 50（单个文件，0 不限）  -Free 编号,编号（不限额的组）  -Uninstall
 param(
   [string]$Url, [string]$Exe, [string]$Sha256, [string[]]$Mirror = @('https://ghfast.top', 'https://gh-proxy.com', 'https://ghproxy.net'),
   [int]$Port = 49330, [int]$PoolMB = 1024, [int]$MaxMB = 300,
+  [int]$SpaceMB = 0, [int]$FileMB = 0, [string]$Free = '',
   [switch]$Uninstall
 )
 $ErrorActionPreference = 'Stop'
@@ -54,6 +55,9 @@ if (Test-Path $new) {
 icacls $Dir /grant '*S-1-5-19:(OI)(CI)M' /T /Q | Out-Null
 
 $argLine = "--relay-server --port $Port --pool `"$Dir\pool`" --pool-mb $PoolMB --relay-max-mb $MaxMB --log `"$Dir`""
+if ($SpaceMB -gt 0) { $argLine += " --pool-space-mb $SpaceMB" }
+if ($FileMB -gt 0) { $argLine += " --pool-file-mb $FileMB" }
+if ($Free) { $argLine += " --pool-free $Free" }
 $action = New-ScheduledTaskAction -Execute $target -Argument $argLine -WorkingDirectory $Dir
 $trigger = New-ScheduledTaskTrigger -AtStartup
 $principal = New-ScheduledTaskPrincipal -UserId 'NT AUTHORITY\LOCAL SERVICE' -LogonType ServiceAccount

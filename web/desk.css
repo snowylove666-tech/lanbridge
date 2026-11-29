@@ -226,6 +226,15 @@ details.fold2:not([open]) { gap: 0; }
 .choice small { font-size: 12px; color: var(--muted); line-height: 1.5; }
 .choice.on { border-color: var(--accent); box-shadow: 0 0 0 3px var(--accent-soft); }
 .choice:disabled { opacity: .55; cursor: default; }
+.ways { margin: 16px 0 14px; }
+.ways h3 { margin: 0 0 10px; font-size: 15px; }
+.choices.three { grid-template-columns: repeat(3, 1fr); margin-bottom: 10px; }
+.ways .choice b { display: flex; align-items: center; gap: 7px; }
+.ways .choice b svg { width: 16px; height: 16px; flex: none; }
+.waytip { display: grid; gap: 10px; padding: 12px 14px; border-radius: 10px; background: var(--accent-soft); color: var(--ink2); font-size: 13px; line-height: 1.6; }
+.waytip .bad { color: var(--bad); }
+.waytip .steps li:last-child { margin-bottom: 0; }
+@media (max-width: 720px) { .choices.three { grid-template-columns: 1fr; } }
 .cmd { display: flex; align-items: center; gap: 8px; padding: 8px 10px; border-radius: 8px; background: var(--line2); }
 .cmd code { flex: 1; font-family: var(--mono); font-size: 11.5px; word-break: break-all; color: var(--ink2); }
 .dev.cloud .dic { background: var(--accent-soft); color: var(--accent); }

@@ -23,6 +23,6 @@ if ($running) { Start-Process $exe -ArgumentList '--background' }
 dotnet build relay/server/LanBridgeRelay.csproj -c Release -nologo -v q
 if ($LASTEXITCODE -ne 0) { throw '服务器版编译失败' }
 Copy-Item relay\server\bin\Release\LanBridgeRelay.exe "$Out\LanBridgeRelay.exe" -Force
-$sums = foreach ($n in 'LanBridge.exe', 'LanBridgeRelay.exe') { (Get-FileHash "$Out\$n" -Algorithm SHA256).Hash.ToLowerInvariant() + "  $n" }
+$sums = foreach ($n in 'LanBridge.exe', 'LanBridgeRelay.exe') { [BitConverter]::ToString([Security.Cryptography.SHA256]::Create().ComputeHash([IO.File]::ReadAllBytes((Resolve-Path "$Out\$n").Path))).Replace("-", "").ToLowerInvariant() + "  $n" }
 $sums | Out-File "$Out\SHA256SUMS.txt" -Encoding ascii
 Write-Output "已生成 $Out\LanBridge.exe  ($([math]::Round((Get-Item "$Out\LanBridge.exe").Length/1KB)) KB)"

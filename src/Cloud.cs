@@ -59,7 +59,7 @@ sealed class Cloud {
     }
    lock (keys) { cache = list; usedMB = (long)Math.Ceiling(Convert.ToDouble(d.TryGetValue("usedMB", out var u) ? u : 0)); capMB = d.Num("capMB"); maxFileMB = d.Num("maxFileMB"); error = null; }
   } catch (Exception ex) { lock (keys) error = ex is ApiError ? ex.Message : "读不到小云：" + ex.Message; }
-  lock (keys) return new { ready = true, files = cache, capMB, usedMB, maxFileMB, error };
+  lock (keys) return new { ready = true, files = cache, capMB, usedMB, maxFileMB, error, space = Space };
  }
 
  /// <summary>放到小云：在后台加密上传，进度显示在“动态”里。文件夹先打包成 zip。</summary>

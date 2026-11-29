@@ -70,6 +70,20 @@ sealed class ClipService {
   return false;
  }
 
+ /// <summary>按像素一比一复制。不能用 DrawImageUnscaled：它按 DPI 缩放，96 dpi 的图在 200% 缩放的屏幕上会被放大一倍，只剩左上角。</summary>
+ internal static Bitmap CopyPixels(Image src) {
+  var bmp = new Bitmap(src.Width, src.Height, PixelFormat.Format32bppArgb);
+  try {
+   if (src.HorizontalResolution > 0 && src.VerticalResolution > 0) bmp.SetResolution(src.HorizontalResolution, src.VerticalResolution);
+   using var g = Graphics.FromImage(bmp);
+   g.CompositingMode = System.Drawing.Drawing2D.CompositingMode.SourceCopy;
+   g.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.NearestNeighbor;
+   g.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.Half;
+   g.DrawImage(src, new Rectangle(0, 0, src.Width, src.Height), 0, 0, src.Width, src.Height, GraphicsUnit.Pixel);
+   return bmp;
+  } catch { bmp.Dispose(); throw; }
+ }
+
  string StageImage(IDataObject d) {
   string dir = Path.Combine(app.Root, "stage"); Directory.CreateDirectory(dir);
   string path = Util.Reserve(dir, "截图 " + DateTime.Now.ToString("yyyy-MM-dd HH.mm.ss") + ".png");
@@ -81,8 +95,7 @@ sealed class ClipService {
    }
    if (d.GetDataPresent(DataFormats.Bitmap) && d.GetData(DataFormats.Bitmap) is Image img) {
     if ((long)img.Width * img.Height > MaxImagePixels) return null;
-    using var bmp = new Bitmap(img.Width, img.Height, PixelFormat.Format32bppArgb);
-    using (var g = Graphics.FromImage(bmp)) { g.CompositingMode = System.Drawing.Drawing2D.CompositingMode.SourceCopy; g.DrawImageUnscaled(img, 0, 0); }
+    using var bmp = CopyPixels(img);
     bmp.Save(path, ImageFormat.Png);
     return path;
    }
@@ -107,8 +120,7 @@ sealed class ClipService {
     using var fs = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
     using var src = Image.FromStream(fs, true, true);
     if ((long)src.Width * src.Height > MaxImagePixels) return WriteFilesNow(new[] { path }, publish);
-    bmp = new Bitmap(src.Width, src.Height, PixelFormat.Format32bppArgb);
-    using var g = Graphics.FromImage(bmp); g.CompositingMode = System.Drawing.Drawing2D.CompositingMode.SourceCopy; g.DrawImageUnscaled(src, 0, 0);
+    bmp = CopyPixels(src);
    } catch { return WriteFilesNow(new[] { path }, publish); } // 解不开的图片就当文件放
    using (bmp) {
     var d = new DataObject();

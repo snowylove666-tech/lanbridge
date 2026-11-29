@@ -201,7 +201,7 @@ function phonePanel() {
       <ol class="steps">
         <li>打开手机相机，对准二维码</li>
         <li>点弹出的链接，就连上了</li>
-        <li>网页底部点<b>设置</b>：放到主屏幕；iPhone 再跟着向导设一次，以后打开微信这类 App 时<b>自动同步</b>，不用打开网页</li>
+        <li><span>网页底部点<b>设置</b>：放到主屏幕；iPhone 再跟着向导设一次，以后打开微信这类 App 时<b>自动同步</b>，不用打开网页</span></li>
       </ol>
     </div>
     ${S.pair.relayUrl ? `<div class="qrmode">${relay ? `经中转，在哪都能用 · <button class="linkbtn" data-qrlan="1">只在同一个 Wi-Fi 用（更快）</button>` : `只在同一个 Wi-Fi 用 · <button class="linkbtn" data-qrlan="0">改成在哪都能用</button>`}</div>` : ''}
@@ -273,14 +273,45 @@ function pcPanel() {
   </div>`;
 }
 
+// 新手引导：先问“怎么传”，再显示对应的做法。wifi 不用设置；cloud 开常驻中转（免费云）；nonet 用手机热点或蓝牙网络。
+let way = 'wifi', wayPicked = false;
+function waysHtml() {
+  const r = S.relay, on = !!r.url || r.temp.on;
+  const cur = wayPicked ? way : on ? 'cloud' : 'wifi';
+  const card = (k, ic, t, d) => `<button class="choice ${cur === k ? 'on' : ''}" data-way="${k}"><b>${icon(ic)}${t}</b><small>${d}</small></button>`;
+  let tip = '';
+  if (cur === 'wifi') tip = '<div>什么都不用设置。手机、电脑连<b>同一个 Wi-Fi</b>，照下面扫码或点“连接”就行，速度最快，内容不出你家的网络。</div>';
+  else if (cur === 'cloud') {
+    if (!on) tip = `<div>家里和公司、手机用流量，都能互传；电脑关着时，手机也能先把文字、照片存进<b>小云</b>（最多留 3 天）。<b>不用注册账号，不用自己买服务器。</b></div>
+      <div class="actions"><button class="btn primary small" data-relay-enable>${icon('cloud')}${r.builtIn ? '一键开启免费云' : '开启跨网络'}</button></div>`;
+    else if (tempBusy(r)) tip = `<div class="tstate">${tempStatus(r.temp)}</div>`;
+    else if (r.state === 'error') tip = `<div class="bad">云暂时连不上（${esc(r.error || '网络问题')}），会自动重试。现在可以先用同一个 Wi-Fi 传。</div>`;
+    else if (r.state !== 'ok') tip = '<div class="tstate"><span class="spin"></span><span>正在连接…</span></div>';
+    else tip = `<div><b>已经开好了。</b>手机扫下面的码，在哪都能用；另一台电脑点下面的“不在同一个网络？”，输入连接码。</div>`;
+  } else tip = `<ol class="steps">
+      <li><span><b>手机开热点（推荐）</b>：iPhone 在“设置 → 个人热点”打开“允许其他人加入”，电脑的 Wi-Fi 连上这个热点。轻桥只在手机和电脑之间直传，传东西本身不走流量；传之前把电脑上的网盘、更新停一下，它们会用到手机流量。</span></li>
+      <li><span><b>没有 Wi-Fi 网卡，用蓝牙</b>：电脑和手机先配对，手机开着热点；电脑“控制面板 → 设备和打印机”里右键这部手机 → 连接时使用 → 接入点。蓝牙很慢，适合文字和小图，大文件请用热点。</span></li>
+      <li><span>连上后扫下面的码。打不开就点“扫码打不开？”，换成这个网络的地址。</span></li>
+    </ol>
+    <div class="actions"><button class="btn line small" data-firewall>${icon('shield')}还连不上：允许轻桥通过防火墙</button></div>`;
+  return `<div class="ways"><h3>你想怎么传？</h3><div class="choices three">
+      ${card('wifi', 'wifi', '同一个 Wi-Fi', '在家、在办公室，最快')}
+      ${card('cloud', 'cloud', '不在一起（免费云）', '手机用流量、家里和公司')}
+      ${card('nonet', 'phone', '没有网络', '手机热点或蓝牙')}
+    </div><div class="waytip">${tip}</div></div>`;
+}
+function tempBusy(r) { return r.temp.on && (r.temp.state !== 'ok' || !r.url); }
+
 function welcomeHtml() {
   return `<div class="hero"><h1>把这台电脑和你的其他设备连起来</h1><p>连一次就行。以后复制的文字、截图、文件，会自动出现在其他设备上，直接粘贴。</p></div>
+    ${waysHtml()}
     <div class="welcome" style="margin-top:16px">${phonePanel()}${pcPanel()}</div>`;
 }
 
 function renderAdd() {
   set($('addModal'), `<div class="box">
     <div class="mh">${icon('plus')}<h2>添加设备</h2><div class="grow"></div><button class="iconbtn" data-close-add>${icon('x')}</button></div>
+    ${waysHtml()}
     <div class="welcome">${phonePanel()}${pcPanel()}</div>
   </div>`);
 }
@@ -561,7 +592,7 @@ let cloudOpen = false, cloudData = null, cloudRev = -1, cloudReady = null, cloud
 
 function cloudCard() {
   if (!S.cloud || !S.cloud.ready) return '';
-  const used = cloudData && cloudData.ready ? `已用 ${cloudData.usedMB} MB / ${fmtCap(cloudData.capMB)}` : `${fmtCap(S.cloud.poolMB)} 空间`;
+  const used = cloudData && cloudData.ready ? `已用 ${cloudData.usedMB} MB / ${fmtCap(cloudData.capMB)}` : '小云可用';
   return `<div class="dev cloud online" data-open-cloud data-dropdev="cloud">
       <div class="dic">${icon('cloud')}</div>
       <div class="dname">小云</div>
@@ -766,6 +797,7 @@ document.addEventListener('click', async e => {
   if (d.add !== undefined) { addOpen = true; scanAskedAt = Date.now(); $('addModal').classList.remove('hide'); renderAdd(); api('scan', {}).catch(() => {}); return; }
   if (d.closeAdd !== undefined) { closeAdd(); return; }
   if (d.qrip) { qrIp = d.qrip; render(); return; }
+  if (d.way) { way = d.way; wayPicked = true; qrLan = way !== 'cloud'; render(); return; }
   if (d.qrlan !== undefined) { qrLan = d.qrlan === '1'; render(); return; }
   if (d.openSettings !== undefined) { openSettingsAt(d.openSettings); return; }
   if (d.relayEnable !== undefined) { if (await enableRelay()) remoteCodeAsked = false; return; }

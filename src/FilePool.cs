@@ -19,11 +19,15 @@ sealed class FilePool {
  public sealed class Entry { public string id, space, meta; public long size, at; }
  public sealed class Index { public List<Entry> files = new List<Entry>(); public Dictionary<string, string> spaces = new Dictionary<string, string>(); }
  Index ix; long reserved;
+ /// <summary>每组（空间）最多放多少、单个文件最多多大；0 = 不另外限。Free 里的空间不受这两条限制，满了也最后才删它的。</summary>
+ public readonly long SpaceCap, FileCap; readonly HashSet<string> free;
+ readonly Dictionary<string, long> spaceReserved = new Dictionary<string, long>();
 
  /// <summary>放进来超过这么久就删（2.2.25 起默认 3 天；0 = 不按时间删）。</summary>
  public readonly long MaxAgeMs;
  readonly Timer expireTimer;
- public FilePool(string dir, long cap, long maxFile, double days = 3) {
+ public FilePool(string dir, long cap, long maxFile, double days = 3, long spaceCap = 0, long fileCap = 0, IEnumerable<string> freeSpaces = null) {
+  SpaceCap = Math.Max(0, spaceCap); FileCap = Math.Max(0, fileCap); free = new HashSet<string>((freeSpaces ?? new string[0]).Select(x => x.Trim().ToLowerInvariant()));
   this.dir = dir; Cap = cap; MaxFile = Math.Min(cap, maxFile); MaxAgeMs = (long)(days * 86400000);
   Directory.CreateDirectory(dir);
   try { ix = J.Parse<Index>(File.ReadAllText(IndexPath, Encoding.UTF8)); } catch { ix = null; }
@@ -52,7 +56,11 @@ sealed class FilePool {
  string Bin(string id) => Path.Combine(dir, id + ".bin");
  public long Used { get { lock (gate) return ix.files.Sum(e => e.size); } }
  public int Count { get { lock (gate) return ix.files.Count; } }
- public object Info => new { capMB = Cap >> 20, usedMB = Math.Round(Used / 1048576.0, 1), files = Count, maxFileMB = MaxFile >> 20, keepDays = MaxAgeMs / 86400000.0 };
+ public object Info => new { capMB = Cap >> 20, usedMB = Math.Round(Used / 1048576.0, 1), files = Count, maxFileMB = MaxFile >> 20, spaceMB = SpaceCap >> 20, fileMB = FileCap >> 20, keepDays = MaxAgeMs / 86400000.0 };
+
+ public long CapOf(string space) => SpaceCap <= 0 || free.Contains(space) ? Cap : Math.Min(Cap, SpaceCap);
+ public long MaxFileOf(string space) => free.Contains(space) ? MaxFile : Math.Min(FileCap > 0 ? Math.Min(MaxFile, FileCap) : MaxFile, CapOf(space));
+ long UsedOf(string space) { lock (gate) return ix.files.Where(e => e.space == space).Sum(e => e.size); }
 
  void Save() {
   lock (gate) {
@@ -62,14 +70,31 @@ sealed class FilePool {
   }
  }
 
- /// <summary>腾出 need 字节：从最早的开始删。调用时已持有锁或在构造里。</summary>
+ /// <summary>这一组超过自己的额度：只删它自己最早的，不动别人的。</summary>
+ void EvictSpace(string space, long need) {
+  lock (gate) {
+   if (CapOf(space) >= Cap) return;
+   spaceReserved.TryGetValue(space, out long r);
+   while (UsedOf(space) + r + need > CapOf(space)) {
+    var old = ix.files.Where(e => e.space == space).OrderBy(e => e.at).FirstOrDefault();
+    if (old == null) return;
+    Remove(old, "这一组的额度满了");
+   }
+  }
+ }
+ void Reserve(string space, long n) { reserved += n; spaceReserved.TryGetValue(space, out long r); r += n; if (r <= 0) spaceReserved.Remove(space); else spaceReserved[space] = r; }
+ void Remove(Entry old, string why) {
+  ix.files.Remove(old);
+  try { File.Delete(Bin(old.id)); } catch { }
+  Log.Write(why + "，删掉最早的 " + old.id + "（" + (old.size >> 10) + " KB）");
+ }
+
+ /// <summary>腾出 need 字节：设了每组额度时先从占得最多的组删（不限额的组最后删），没设就从最早的开始删。调用时已持有锁或在构造里。</summary>
  void Evict(long need) {
   lock (gate) {
    while (ix.files.Count > 0 && ix.files.Sum(e => e.size) + reserved + need > Cap) {
-    var old = ix.files.OrderBy(e => e.at).First();
-    ix.files.Remove(old);
-    try { File.Delete(Bin(old.id)); } catch { }
-    Log.Write("文件池满了，删掉最早的 " + old.id + "（" + (old.size >> 10) + " KB）");
+    var big = SpaceCap <= 0 ? null : ix.files.Where(e => !free.Contains(e.space)).GroupBy(e => e.space).OrderByDescending(g => g.Sum(e => e.size)).FirstOrDefault();
+    Remove((big ?? (IEnumerable<Entry>)ix.files).OrderBy(e => e.at).First(), "文件池满了");
    }
   }
  }
@@ -105,29 +130,30 @@ sealed class FilePool {
   Expire();
   List<object> files;
   lock (gate) files = ix.files.Where(e => e.space == space).OrderByDescending(e => e.at).Select(e => (object)new { e.id, e.size, e.at, e.meta }).ToList();
-  res.Json(new { files, capMB = Cap >> 20, usedMB = Math.Round(Used / 1048576.0, 1), maxFileMB = MaxFile >> 20, keepDays = MaxAgeMs / 86400000.0 });
+  res.Json(new { files, capMB = CapOf(space) >> 20, usedMB = Math.Round((SpaceCap > 0 ? UsedOf(space) : Used) / 1048576.0, 1), maxFileMB = MaxFileOf(space) >> 20, keepDays = MaxAgeMs / 86400000.0 });
  }
 
  void Upload(Req q, Res res, string space) {
   string meta = q.H("X-LB-Meta");
   if (meta.Length == 0 || meta.Length > 8192) { res.Json(new { error = "缺少文件信息" }, 400); return; }
-  long length = q.Chunked ? MaxFile : q.Length;
+  long maxFile = MaxFileOf(space), slack = maxFile < MaxFile && maxFile < CapOf(space) ? 65536 : 0; // 加密后会大一点，别让刚好到上限的文件放不进
+  long length = q.Chunked ? maxFile + slack : q.Length;
   if (length <= 0) { res.Json(new { error = "文件是空的" }, 400); return; }
-  if (length > MaxFile) { res.Close = true; res.Json(new { error = "小云一次最多放 " + (MaxFile >> 20) + " MB" }, 413); return; }
+  if (length > maxFile + slack) { res.Close = true; res.Json(new { error = "小云一次最多放 " + (maxFile >> 20) + " MB" }, 413); return; }
   string id = Crypto.Token(16), part = Bin(id) + ".part";
-  lock (gate) { Evict(length); reserved += length; }
-  long got = 0;
+  lock (gate) { EvictSpace(space, length); Evict(length); Reserve(space, length); }
+  long got = 0; bool released = false;
   try {
    using (var f = new FileStream(part, FileMode.CreateNew, FileAccess.Write, FileShare.None, 1 << 16)) {
     var buf = new byte[1 << 16]; int n;
-    while ((n = q.Body.Read(buf, 0, buf.Length)) > 0) { got += n; if (got > length) throw new ApiError(413, "小云一次最多放 " + (MaxFile >> 20) + " MB"); f.Write(buf, 0, n); }
+    while ((n = q.Body.Read(buf, 0, buf.Length)) > 0) { got += n; if (got > length) throw new ApiError(413, "小云一次最多放 " + (maxFile >> 20) + " MB"); f.Write(buf, 0, n); }
    }
    if (!q.Chunked && got != length) throw new IOException("上传不完整");
    var e = new Entry { id = id, space = space, meta = meta, size = got, at = Util.Ms() };
-   lock (gate) { reserved -= length; File.Move(part, Bin(id)); ix.files.Add(e); Evict(0); Save(); }
+   lock (gate) { Reserve(space, -length); released = true; File.Move(part, Bin(id)); ix.files.Add(e); Evict(0); Save(); }
    res.Json(new { id, at = e.at, size = got });
   } catch {
-   lock (gate) reserved -= length;
+   lock (gate) if (!released) Reserve(space, -length);
    try { File.Delete(part); } catch { }
    res.Close = true; throw;
   }
@@ -165,7 +191,7 @@ sealed class FilePool {
 /// <summary>服务器上只当中转（不开窗口、不碰剪贴板）：LanBridge.exe --relay-server [--port 49330] [--pool 目录] [--pool-mb 1024]</summary>
 static class RelayHost {
  public static int Run(string[] a) {
-  int port = 49330; string bind = "0.0.0.0", pool = null, logDir = null; long poolMB = 1024, maxMB = 300; double days = 3;
+  int port = 49330; string bind = "0.0.0.0", pool = null, logDir = null; long poolMB = 1024, maxMB = 300, spaceMB = 0, fileMB = 0; double days = 3; string freeSpaces = "";
   for (int i = 0; i < a.Length; i++) {
    switch (a[i]) {
     case "--port" when i + 1 < a.Length: port = int.Parse(a[++i]); break;
@@ -174,6 +200,9 @@ static class RelayHost {
     case "--pool-mb" when i + 1 < a.Length: poolMB = long.Parse(a[++i]); break;
     case "--relay-max-mb" when i + 1 < a.Length: maxMB = long.Parse(a[++i]); break;
     case "--log" when i + 1 < a.Length: logDir = a[++i]; break;
+    case "--pool-space-mb" when i + 1 < a.Length: spaceMB = long.Parse(a[++i]); break;
+    case "--pool-file-mb" when i + 1 < a.Length: fileMB = long.Parse(a[++i]); break;
+    case "--pool-free" when i + 1 < a.Length: freeSpaces = a[++i]; break;
     case "--pool-days" when i + 1 < a.Length: days = double.Parse(a[++i], System.Globalization.CultureInfo.InvariantCulture); break;
    }
   }
@@ -184,9 +213,9 @@ static class RelayHost {
   bool owned; try { owned = mutex.WaitOne(0); } catch (AbandonedMutexException) { owned = true; }
   if (!owned) { Console.WriteLine("已经在运行"); return 0; }
   ThreadPool.SetMinThreads(32, 16);
-  var fp = poolMB > 0 ? new FilePool(pool, poolMB << 20, maxMB << 20, days) : null;
+  var fp = poolMB > 0 ? new FilePool(pool, poolMB << 20, maxMB << 20, days, spaceMB << 20, fileMB << 20, freeSpaces.Split(new[] { ',' }, StringSplitOptions.RemoveEmptyEntries)) : null;
   using var server = new RelayServer(port, maxMB << 20, IPAddress.Parse(bind), fp);
-  Log.Write("轻桥中转 " + Program.Version + " 在 " + bind + ":" + port + "，单次上限 " + maxMB + " MB" + (fp != null ? "，小云 " + poolMB + " MB、留 " + days + " 天（" + pool + "）" : ""));
+  Log.Write("轻桥中转 " + Program.Version + " 在 " + bind + ":" + port + "，单次上限 " + maxMB + " MB" + (fp != null ? "，小云 " + poolMB + " MB、留 " + days + " 天" + (spaceMB > 0 ? "、每组 " + spaceMB + " MB" : "") + (fileMB > 0 ? "、单个 " + fileMB + " MB" : "") + "（" + pool + "）" : ""));
   Console.WriteLine("轻桥中转在 http://" + bind + ":" + port);
   Thread.Sleep(Timeout.Infinite);
   return 0;
