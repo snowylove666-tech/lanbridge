@@ -14,6 +14,8 @@ public sealed class Item { public string name; public long size; }
 public sealed class SyncEvent {
  public string id, origin, originName, kind, text, target, via;
  public long stamp;
+ /// <summary>这条同时发给了组里哪些电脑（2.2.32 起带）。收到的电脑据此知道它们也有了，自己再点“复制”时不再重复发给它们。</summary>
+ public List<string> to;
  public List<Item> items = new List<Item>();
  public long TotalSize() => items == null ? 0 : items.Sum(i => i.size);
 }
@@ -36,6 +38,8 @@ sealed class Link {
  public volatile string Url, Error; public volatile bool PushOk, Stopped, ViaRelay;
  public long LastOk, LastIn, LastHello, LastLanTry, Offset; public int Fails;
  public bool PeerText = true, PeerFiles = true, PeerPaused;
+ /// <summary>和这台电脑最后一次互通的剪贴板内容（内容指纹）：它已经有了的，再复制同一份就不再发给它。</summary>
+ public string LastKey;
  public readonly List<string> Pending = new List<string>();
  public readonly HashSet<string> InFlight = new HashSet<string>();
  public readonly Dictionary<string, long> Hold = new Dictionary<string, long>();
@@ -66,6 +70,34 @@ sealed partial class Hub {
 
  /// <summary>这台电脑剪贴板上“最新的一份”（本机复制的或别的设备同步来的），手机网页显示它。</summary>
  public SyncEvent Latest; public string[] LatestPaths;
+ /// <summary>组里剪贴板现在的内容指纹（本机复制的，或别的设备发来、已写进本机剪贴板的）。</summary>
+ string latestKey;
+
+ /// <summary>
+ /// 内容指纹：文字按全文，图片按文件内容，文件按“文件名 + 大小”。同一份内容不管从哪台设备、经哪条路来，指纹都一样，
+ /// 用来认出“又是这一份”：电脑上点“复制”、手机把电脑的内容又发回来，都不再当成新复制发一遍、记一条。
+ /// </summary>
+ public static string KeyOf(string kind, string text, string[] paths) {
+  try {
+   if (kind == "text") return "t:" + Crypto.Sha(text ?? "");
+   if (paths == null || paths.Length == 0) return null;
+   if (kind == "image" && paths.Length == 1 && new FileInfo(paths[0]).Length <= 64L << 20) return "i:" + Crypto.Sha(File.ReadAllBytes(paths[0]));
+   return FilesKey(paths.Select(p => (Path.GetFileName(p), new FileInfo(p).Length)));
+  } catch { return null; }
+ }
+ static string FilesKey(IEnumerable<(string name, long size)> files) => "f:" + Crypto.Sha(string.Join("\n", files.Select(f => f.name + "|" + f.size)));
+ /// <summary>这份内容是不是就是组里剪贴板现在的那份。</summary>
+ public bool IsCurrent(string kind, string text, string[] paths) { string k = KeyOf(kind, text, paths); lock (Gate) return k != null && k == latestKey; }
+
+ /// <summary>把以前的一条（动态、历史、小云）放回本机剪贴板，再按“本机复制”同步出去；已经是现在这份就不再发。</summary>
+ public bool PutBack(string kind, string text, string[] paths) {
+  bool ok;
+  if (kind == "text") ok = app.Clip.WriteText(text ?? "");
+  else if (kind == "image" && paths.Length == 1) ok = app.Clip.WriteImage(paths[0]);
+  else { kind = "files"; ok = app.Clip.WriteFiles(paths); }
+  if (ok) LocalCopy(kind, kind == "text" ? text : null, kind == "text" ? null : paths);
+  return ok;
+ }
 
  public Hub(App app) { this.app = app; keys = new Keys(Convert.FromBase64String(C.familyKey)); }
 
@@ -424,6 +456,16 @@ sealed partial class Hub {
   var ev = ie.Ev;
   long local = ev.stamp - (from?.Offset ?? 0);
   string note = null; bool applied = false;
+  string key = ev.kind == "send" ? null : ev.kind == "text" ? KeyOf("text", ev.text, null) : ev.kind == "image" ? KeyOf("image", null, ie.Paths) : FilesKey(ev.items.Select(x => (Util.SafeName(x.name), x.size)));
+  if (key != null) {
+   bool dup;
+   lock (Gate) {
+    if (from != null) from.LastKey = key;
+    if (ev.to != null) foreach (var t in ev.to) if (t != C.deviceId && links.TryGetValue(t, out var o)) o.LastKey = key;
+    dup = ev.kind == "text" && key == latestKey;
+   }
+   if (dup) return; // 本机剪贴板已经是这段文字了（比如旧版轻桥把它又发了回来）
+  }
   if (ev.kind == "send") {
    int n = ie.Paths.Length;
    note = "已存到“" + Path.GetFileName(C.receiveFolder.TrimEnd('\\')) + "”文件夹";
@@ -438,7 +480,7 @@ sealed partial class Hub {
      "image" => app.Clip.WriteImage(ie.Paths[0]),
      _ => app.Clip.WriteFiles(ie.Paths),
     };
-    if (applied) { lock (Gate) { lastApplied = local; Latest = ev; LatestPaths = ie.Paths; } app.Phones.ClipChanged(); }
+    if (applied) { lock (Gate) { lastApplied = local; Latest = ev; LatestPaths = ie.Paths; latestKey = key; } app.Phones.ClipChanged(); }
     note = applied ? (ev.kind == "files" ? "已放进剪贴板，可以在文件夹里粘贴" : "已放进剪贴板，可以直接粘贴") : "剪贴板被别的程序占用，没写进去";
    } else note = !allowed ? "同步已关闭，只保存了一份" : "你之后又复制了别的，没有覆盖剪贴板";
   }
@@ -564,12 +606,20 @@ sealed partial class Hub {
   long total = ev.TotalSize();
   bool tooBig = kind != "text" && total > (long)C.autoLimitMB * 1024 * 1024;
   List<Link> targets; int relaySkipped;
+  string key = KeyOf(kind, text, paths);
   lock (Gate) {
    if (kind == "text" && Latest?.kind == "text" && Latest.text == text && Util.Ms() - lastLocalCopy < 1500) return;
-   lastLocalCopy = ev.stamp; Latest = ev; LatestPaths = paths;
    // 剪贴板只发给此刻在线的电脑；不在线的等它上线后不补发旧内容（避免突然覆盖它的剪贴板）。
    targets = C.paused || tooBig ? new List<Link>() : links.Values.Where(l => kind == "text" ? C.syncText && l.PeerText : C.syncFiles && l.PeerFiles).Where(l => !l.PeerPaused && l.State != "offline").ToList();
+   // 和组里现在的是同一份（电脑上点了“复制”、手机把电脑的内容又发回来）：已经有它的设备不再发，都有了就不算一次新复制
+   if (key != null && key == latestKey) {
+    targets.RemoveAll(l => l.LastKey == key);
+    if (targets.Count == 0) return;
+   }
+   lastLocalCopy = ev.stamp; Latest = ev; LatestPaths = paths; latestKey = key;
    relaySkipped = kind != "text" && total > RelayAutoLimit ? targets.RemoveAll(l => l.ViaRelay) : 0;
+   foreach (var l in targets) l.LastKey = key;
+   ev.to = targets.Select(l => l.Id).ToList();
    var oe = new OutEvent { Ev = ev, Paths = paths ?? new string[0], Created = ev.stamp };
    foreach (var l in targets) { oe.Targets.Add(l.Id); l.Pending.Add(ev.id); }
    outs[ev.id] = oe;
@@ -621,10 +671,10 @@ sealed partial class Hub {
  /// <summary>把动态里的某条重新放进剪贴板（也会同步出去）。</summary>
  public bool Recopy(string id) {
   var f = app.Feed.Find(id); if (f == null) return false;
-  if (f.kind == "text" && f.text != null) return app.Clip.WriteText(f.text, true);
+  if (f.kind == "text" && f.text != null) return PutBack("text", f.text, null);
   var paths = f.files.Where(x => x.path != null && File.Exists(x.path)).Select(x => x.path).ToArray();
   if (paths.Length == 0) return false;
-  return f.image && paths.Length == 1 ? app.Clip.WriteImage(paths[0], true) : app.Clip.WriteFiles(paths, true);
+  return PutBack(f.image && paths.Length == 1 ? "image" : "files", null, paths);
  }
 
  public void Retry(string id) {

@@ -172,3 +172,14 @@ button.himg { border: 1px solid var(--line2); padding: 0; font: inherit; cursor:
 .ctin { width: 100%; min-height: 84px; margin-top: 4px; resize: vertical; font-size: 16px; line-height: 1.5; }
 .ctext { align-items: flex-start; }
 .ctext .ctx { font-size: 14.5px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; -webkit-user-select: text; user-select: text; }
+/* 点按钮马上有反馈；去掉双击缩放带来的延迟和灰色闪块 */
+button, .btn, a, label { touch-action: manipulation; -webkit-tap-highlight-color: transparent; }
+.btn { transition: background .15s, box-shadow .15s, color .15s, transform .08s; }
+.btn:active:not(:disabled) { transform: scale(.97); filter: brightness(.94); }
+.btn .spin { width: 18px; height: 18px; }
+/* 右上角“更新” */
+.top .reload { position: relative; width: 36px; height: 36px; margin-right: -6px; color: var(--ink2); }
+.top .reload svg { width: 19px; height: 19px; }
+.top .reload:active { background: var(--hover); }
+.top .reload.busy svg { animation: spin .8s linear infinite; }
+.top .reload.new::after { content: ""; position: absolute; top: 7px; right: 7px; width: 7px; height: 7px; border-radius: 50%; background: var(--accent); }

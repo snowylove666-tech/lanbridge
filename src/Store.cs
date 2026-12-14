@@ -20,6 +20,8 @@ public sealed class Phone {
  /// <summary>手机网页“之前的”：这个时间以前的不给它看（点过清空）；超过多少天的自动不给（0 = 一直留）。</summary>
  public long histFrom; public int histDays = 7;
  public bool init; public string baseline, lastClip;
+ /// <summary>最近一次是经中转（手机用流量 / 别的网络）打开的。设备页显示“怎么连的”。</summary>
+ public bool viaRelay;
  /// <summary>快捷指令最后一次发来的图片：同一张图再来（比如切 App 自动运行）就不重复发。</summary>
  public string imageHash;
  /// <summary>上一次快捷指令带来的手机剪贴板（哈希）和时间：用来判断手机这次是不是“刚复制的”。</summary>

@@ -84,6 +84,8 @@ function render() {
   if (addOpen && remoteOpen && S.relay.url && S.relay.state === 'ok' && !S.relay.code && !remoteCodeAsked) { remoteCodeAsked = true; act('remote-code', {}); }
   if (histOpen && S.history.rev !== histRev) loadHistory();
   if (cloudOpen && (S.cloud.rev !== cloudRev || S.cloud.ready !== cloudReady)) loadCloud();
+  renderTips();
+  if (devOpen) { renderDevicePage(); if (devOpen.startsWith('phone:') && S.history.rev !== devHistRev) loadDevHist(); }
   if (S.pair.until - Date.now() < 60000 && !render.refreshing) { render.refreshing = true; act('pair-refresh', {}).finally(() => render.refreshing = false); }
 }
 
@@ -746,13 +748,135 @@ document.addEventListener('input', e => {
   histTimer = setTimeout(() => { histQ = e.target.value.trim(); loadHistory(); }, 250);
 });
 
+// ───────────── 设备页：点一台设备进来，它发来的照片、收发过的文件和文字都在这一页 ─────────────
+
+let devOpen = null, devTab = 'send', devHist = null, devHistRev = -1, devHistLoading = false;
+const devById = id => S && [...S.devices, ...S.phones].find(d => d.id === id);
+function openDevice(id) {
+  devOpen = id; devTab = 'send'; devHist = null; devHistRev = -1; openMenu = null;
+  closeSettings(); closeAdd();
+  const el = $('device'); el._h = null; el.classList.remove('hide'); el.scrollTop = 0; document.body.classList.add('noscroll');
+  renderDevicePage();
+  if (id.startsWith('phone:')) loadDevHist();
+}
+function closeDevice() { devOpen = null; const el = $('device'); el.classList.add('hide'); el.innerHTML = ''; el._h = null; document.body.classList.remove('noscroll'); }
+async function loadDevHist() {
+  if (devHistLoading || !devOpen) return;
+  devHistLoading = true;
+  const id = devOpen.slice(6);
+  try {
+    const r = await api('phone-history?' + new URLSearchParams({ phone: id, limit: '200' }));
+    if (devOpen === 'phone:' + id) { devHist = r; devHistRev = r.rev; renderDevicePage(); }
+  } catch (e) { toast(e.message, true); }
+  finally { devHistLoading = false; }
+}
+// 动态里和这台设备有关的（它发来的、发给它的）
+const devFeed = d => S.feed.filter(f => f.kind !== 'info' && (f.from === d.name || (f.to || []).includes(d.name)));
+function devRoute(d) {
+  if (d.kind === 'phone') {
+    if (d.state !== 'online') return d.auto ? '快捷指令同步 · 上次 ' + when(Math.max(d.auto, d.seen || 0)) : d.seen ? '上次打开 ' + when(d.seen) : '还没打开过';
+    return d.route === 'relay' ? '经免费云连着（手机用流量或在别的网络）' : '同一个 Wi-Fi 直连，最快';
+  }
+  if (d.state === 'online') return d.route === 'relay' ? '经免费云连着（不在同一个网络）' : '同一个网络直连' + (d.addr ? ' · ' + d.addr : '') + '，最快';
+  if (d.state === 'reverse') return '在线（只能由它连过来）';
+  return d.seen ? '不在线 · 上次 ' + when(d.seen) : '等它上线';
+}
+
+function renderDevicePage() {
+  const d = devById(devOpen);
+  if (!d) { closeDevice(); return; }
+  const phone = d.kind === 'phone', on = d.state !== 'offline', feed = devFeed(d);
+  const pid = phone ? d.id.slice(6) : '';
+  // 照片：手机看它发来的（手机历史留得久）；电脑看动态里和它互传过的图
+  const pics = phone
+    ? (devHist ? devHist.items.filter(x => x.kind === 'image' && x.files[0] && x.files[0].exists).map(x => ({ src: `/api/local/hthumb?id=${x.id}&${tok()}`, time: x.time, copy: `data-hcopy="${x.id}"`, reveal: `data-hreveal="${x.id}"` })) : null)
+    : feed.filter(picReady).map(f => ({ src: `/api/local/thumb?id=${f.id}&i=0&${tok()}`, time: f.time, copy: `data-recopy="${f.id}"`, reveal: `data-reveal="${f.id}"` }));
+  const texts = phone
+    ? (devHist ? devHist.items.filter(x => x.kind === 'text').map(x => ({ text: x.text, time: x.time, copy: `data-hcopy="${x.id}"`, out: false })) : null)
+    : feed.filter(f => f.kind === 'text').map(f => ({ text: f.text, time: f.time, copy: `data-recopy="${f.id}"`, out: f.from !== d.name }));
+  const files = feed.filter(f => f.kind !== 'text' && (f.files || []).length);
+
+  const picsHtml = pics === null ? '<div class="dempty"><span class="spin"></span></div>'
+    : pics.length ? `<div class="pwall">${pics.slice(0, 12).map(p => `<figure><img loading="lazy" src="${p.src}&w=360" data-zoom="1" data-full="${p.src}" alt=""><figcaption><button class="iconbtn" ${p.copy} title="复制这张图，去别处直接粘贴">${icon('copy')}</button><button class="iconbtn" ${p.reveal} title="在文件夹中显示">${icon('folder')}</button></figcaption></figure>`).join('')}</div>`
+    : `<div class="dempty">${phone ? '这部手机还没发过照片。手机上点“照片 / 文件”发过来，就会排在这里。' : '和这台电脑还没互传过图片。'}</div>`;
+  const morePics = pics && pics.length > 12 ? `<button class="linkbtn" ${phone ? `data-open-history="${pid}"` : 'data-dev-feed="image"'}>全部 ${pics.length} 张 ›</button>` : '';
+
+  const sendHtml = devTab === 'send'
+    ? `<div class="dz dzin" data-dz="${d.id}" data-name="${esc(d.name)}">${icon('upload')}<b>把文件拖到这里，发给${esc(d.name)}</b>
+        <small>${on ? (phone ? '手机网页开着，马上能在手机上下载' : '对方在线，马上送达') : phone ? '先放进它的收件箱，手机打开轻桥就能下载' : '对方上线后自动送达'}</small>
+        <div class="dzbtns"><button class="btn primary small" data-pick="${d.id}">${icon('file')}选择文件</button><button class="btn line small" data-pick-folder="${d.id}">${icon('folder')}选择文件夹</button></div></div>`
+    : files.length ? `<ol class="dvfiles">${files.slice(0, 30).map(f => {
+        const n = (f.files || []).length + (f.more || 0), first = f.files[0];
+        const name = n === 1 ? esc(first.name) : `${esc(first.name)} 等 ${n} 个`;
+        const can = f.files.some(x => x.exists);
+        const mine = f.from !== d.name;
+        return `<li><span class="dfi ${mine ? 'out' : 'in'}">${icon(mine ? 'up' : 'down')}</span>
+          <div class="grow"><div class="dfn" title="${name}">${name}</div><div class="dfs">${mine ? '发给它' : '它发来的'} · ${when(f.time)}${f.status === 'failed' ? ' · <span class="bad">没成功</span>' : f.status === 'sending' || f.status === 'receiving' ? ' · 传输中' : ''}</div></div>
+          ${can ? `<button class="iconbtn" data-open="${f.id}" data-i="0" title="打开">${icon('open')}</button><button class="iconbtn" data-reveal="${f.id}" title="在文件夹中显示">${icon('folder')}</button>` : '<span class="muted small">文件已不在</span>'}</li>`;
+      }).join('')}</ol>`
+    : '<div class="dempty">还没有和它收发过文件。</div>';
+
+  const textHtml = texts === null ? '<div class="dempty"><span class="spin"></span></div>'
+    : texts.length ? `<ol class="dtexts">${texts.slice(0, 8).map(x => `<li><div class="dtt">${esc((x.text || '').slice(0, 400))}</div><div class="dts">${x.out ? '发给它' : '它发来的'} · ${when(x.time)}<button class="btn ghost small" ${x.copy}>${icon('copy')}复制</button></div></li>`).join('')}</ol>`
+    : `<div class="dempty">${phone ? '这部手机还没发过文字。' : '和这台电脑还没互传过文字。'}</div>`;
+  const moreText = texts && texts.length > 8 ? `<button class="linkbtn" ${phone ? `data-open-history="${pid}"` : 'data-dev-feed="text"'}>全部 ›</button>` : '';
+
+  set($('device'), `<div class="hwrap dwrap">
+    <div class="hhead"><button class="btn ghost" data-dev-close>${icon('back')}返回</button><h2>${esc(d.name)}</h2><div class="grow"></div></div>
+    <div class="dpage">
+      <aside class="dcard ${on ? 'online' : ''}">
+        <div class="dbig">${icon(devIcon(d))}<i class="dot ${on ? 'on' : ''}"></i></div>
+        <div class="dn">${esc(d.name)}</div>
+        <div class="dst">${on ? '在线' : '不在线'}</div>
+        <div class="droute">${icon(on && d.route === 'relay' ? 'cloud' : 'wifi')}<span>${esc(devRoute(d))}</span></div>
+        ${!phone && on && d.paused ? '<div class="dwarn">对方暂停了同步</div>' : ''}
+        ${d.pending ? `<div class="dwarn">${d.pending} 项排队，等它上线</div>` : ''}
+        <div class="dacts">
+          ${phone ? `<button class="btn line small" data-open-history="${pid}">${icon('list')}全部记录</button>` : ''}
+          <button class="btn ghost small danger" data-remove="${d.id}">${icon('trash')}${phone ? '移除这部手机' : '移除这台电脑'}</button>
+        </div>
+      </aside>
+      <div class="dgrid">
+        <section class="dbox dpics"><div class="dbh">${icon('image')}<h3>${phone ? '手机发来的照片' : '互传的图片'}</h3><div class="grow"></div>${morePics}</div>${picsHtml}</section>
+        <section class="dbox dsend"><div class="dbh">${icon('send')}<h3>发送文件</h3></div>
+          <div class="dvtabs"><button class="${devTab === 'send' ? 'on' : ''}" data-dev-tab="send">发送</button><button class="${devTab === 'files' ? 'on' : ''}" data-dev-tab="files">最近收发的文件${files.length ? ` <em>${files.length}</em>` : ''}</button></div>
+          ${sendHtml}</section>
+        <section class="dbox dtext"><div class="dbh">${icon('text')}<h3>${phone ? '手机发来的文字' : '互传的文字'}</h3><div class="grow"></div>${moreText}</div>${textHtml}</section>
+      </div>
+    </div>
+  </div>`);
+}
+
+// ───────────── 提示条：新功能讲一句，点“知道了”就不再出现 ─────────────
+
+const TIPS = [
+  { id: 'devpage', icon: 'phone', when: () => S.devices.length + S.phones.length > 0, title: '点一台设备，进它自己的页面',
+    text: '它发来的照片、收发过的文件和文字都归在一起；把文件拖进去就发过去。', go: '去看看' },
+  { id: 'phone-update', icon: 'refresh', when: () => S.phones.length > 0, title: '手机网页右上角有“更新”按钮',
+    text: '放到主屏幕的轻桥没有刷新键：电脑上的轻桥升级后，按钮上会出现小红点，点一下就换成新版。' },
+  { id: 'cloud', icon: 'cloud', when: () => S.relay.mode === 'off', title: '不在一起也能传：开免费云',
+    text: '手机用流量、家里和公司的电脑都能互传；电脑关着时，手机也能先存进小云。', go: '开启', goAttr: 'data-relay-enable' },
+  { id: 'sendto', icon: 'send', when: () => S.settings.sendTo, title: '在文件上右键 → 发送到 → 轻桥',
+    text: '不用打开这个窗口，选好文件直接发给手机或另一台电脑。' },
+];
+const tipsOff = () => { try { return JSON.parse(localStorage.getItem('lb.tipsOff') || '[]'); } catch { return []; } };
+function renderTips() {
+  const off = tipsOff();
+  const list = page !== 'home' || (!S.devices.length && !S.phones.length) ? [] : TIPS.filter(t => !off.includes(t.id) && t.when()).slice(0, 2);
+  set($('tips'), list.map(t => `<div class="tip"><div class="tic">${icon(t.icon)}</div>
+    <div class="grow"><b>${t.title}</b><p>${t.text}</p></div>
+    <div class="tacts">${t.go ? `<button class="btn line small" ${t.goAttr || `data-tip-go="${t.id}"`}>${t.go}</button>` : ''}<button class="btn primary small" data-tip-off="${t.id}">知道了</button></div>
+    <button class="iconbtn tx" data-tip-off="${t.id}" title="不再提示">${icon('x')}</button></div>`).join(''));
+}
+function tipOff(id) { const off = tipsOff(); if (!off.includes(id)) off.push(id); try { localStorage.setItem('lb.tipsOff', JSON.stringify(off)); } catch { } renderTips(); }
+
 // ───────────── 交互 ─────────────
 
 document.addEventListener('click', async e => {
   const t = e.target.closest('button, [data-add], [data-zoom], [data-hexpand], .dev');
   if (!t) { if (openMenu) { openMenu = null; render(); } return; }
   const d = t.dataset;
-  if (d.openHistory !== undefined) { openMenu = null; openHistory(d.openHistory); return; }
+  if (d.openHistory !== undefined) { openMenu = null; if (devOpen) closeDevice(); openHistory(d.openHistory); return; }
   if (d.openCloud !== undefined) { openCloud(); return; }
   if (d.ffilter) { feedFilter = d.ffilter; renderFeed(); return; }
   if (d.fview) { feedView = d.fview; try { localStorage.setItem('lb.feedView', feedView); } catch { } renderFeed(); return; }
@@ -781,7 +905,12 @@ document.addEventListener('click', async e => {
   if (d.hdel) { if (await act('history-remove', { id: d.hdel })) loadHistory(); return; }
   if (d.hreveal) { await act('native', { cmd: 'hreveal', id: d.hreveal, i: 0 }); return; }
   if (d.hopen) { await act('native', { cmd: 'hopen', id: d.hopen, i: +d.i }); return; }
-  if (t.classList.contains('dev') && (t.dataset.dropdev || '').startsWith('phone:') && !openMenu) { openHistory(t.dataset.dropdev.slice(6)); return; }
+  if (t.classList.contains('dev') && t.dataset.dropdev && t.dataset.dropdev !== 'cloud' && !openMenu) { openDevice(t.dataset.dropdev); return; }
+  if (d.devClose !== undefined) { closeDevice(); return; }
+  if (d.devTab) { devTab = d.devTab; renderDevicePage(); return; }
+  if (d.devFeed) { closeDevice(); feedFilter = d.devFeed; setPage('feed'); return; }
+  if (d.tipOff) { tipOff(d.tipOff); return; }
+  if (d.tipGo === 'devpage') { const all = [...S.devices, ...S.phones].sort((a, b) => (a.state === 'offline') - (b.state === 'offline')); tipOff('devpage'); if (all[0]) openDevice(all[0].id); return; }
   if (d.menu !== undefined) { openMenu = openMenu === d.menu ? null : d.menu; render(); return; }
   if (openMenu && !t.closest('.menu')) { openMenu = null; render(); }
   if (d.answer) { await act('answer', { id: d.answer, allow: d.allow === '1' }, d.allow === '1' ? '已允许，正在连接' : null); return; }
@@ -792,7 +921,7 @@ document.addEventListener('click', async e => {
     const dev = [...S.devices, ...S.phones].find(x => x.id === d.remove);
     openMenu = null;
     if (!confirm(`移除“${dev ? dev.name : ''}”？\n\n移除后它不再自动同步，要用的话需要重新连接。`)) { render(); return; }
-    await act(d.remove.startsWith('phone:') ? 'remove-phone' : 'remove', { id: d.remove.replace(/^phone:/, '') }, '已移除'); return;
+    if (await act(d.remove.startsWith('phone:') ? 'remove-phone' : 'remove', { id: d.remove.replace(/^phone:/, '') }, '已移除') && devOpen === d.remove) closeDevice(); return;
   }
   if (d.add !== undefined) { addOpen = true; scanAskedAt = Date.now(); $('addModal').classList.remove('hide'); renderAdd(); api('scan', {}).catch(() => {}); return; }
   if (d.closeAdd !== undefined) { closeAdd(); return; }
@@ -817,7 +946,7 @@ document.addEventListener('click', async e => {
   if (d.sendPending) { await act('send', { target: d.sendPending, pending: true }, '开始发送'); return; }
   if (d.cancelPending !== undefined) { await act('cancel-pending', {}); return; }
   if (d.closeSettings !== undefined) { closeSettings(); return; }
-  if (d.zoom) { const img = document.createElement('div'); img.className = 'lightbox'; img.innerHTML = `<img src="${t.src}">`; img.onclick = () => img.remove(); document.body.appendChild(img); return; }
+  if (d.zoom) { const img = document.createElement('div'); img.className = 'lightbox'; img.innerHTML = `<img src="${d.full || t.src}">`; img.onclick = () => img.remove(); document.body.appendChild(img); return; }
 });
 
 document.addEventListener('change', async e => {
@@ -862,7 +991,7 @@ function closeSettings() { settingsOpen = false; $('settings').classList.remove(
 function closeAdd() { addOpen = false; remoteOpen = false; $('addModal').classList.add('hide'); }
 $('addModal').addEventListener('click', e => { if (e.target === $('addModal')) closeAdd(); });
 $('clearFeed').onclick = () => { if (confirm('清空动态？（不会删除收到的文件）')) act('feed-clear', {}); };
-document.addEventListener('keydown', e => { if (e.key === 'Escape') { if (cloudOpen) { closeCloud(); return; } if (histOpen && !document.querySelector('.lightbox')) { closeHistory(); return; } closeSettings(); closeAdd(); if (S && S.pending) act('cancel-pending', {}); } });
+document.addEventListener('keydown', e => { if (e.key === 'Escape') { if (document.querySelector('.lightbox')) { document.querySelector('.lightbox').remove(); return; } if (devOpen && !histOpen) { closeDevice(); return; } if (cloudOpen) { closeCloud(); return; } if (histOpen && !document.querySelector('.lightbox')) { closeHistory(); return; } closeSettings(); closeAdd(); if (S && S.pending) act('cancel-pending', {}); } });
 document.addEventListener('keydown', e => {
   if (e.key === 'Enter' && e.target.id === 'manualAddr') document.querySelector('[data-manual]').click();
   if (e.key === 'Enter' && e.target.id === 'remoteCode') document.querySelector('[data-remote-connect]').click();
@@ -911,9 +1040,11 @@ window.addEventListener('drop', e => {
   const z = e.target.closest && e.target.closest('.dz');
   hideDrop();
   if (z && z.dataset.dz) sendFiles(z.dataset.dz, e.dataTransfer.files, z.dataset.name);
+  else if (devOpen && devById(devOpen)) sendFiles(devOpen, e.dataTransfer.files, devById(devOpen).name);
+  document.querySelectorAll('.dz.over').forEach(x => x.classList.remove('over'));
 });
 function showDrop() {
-  if (!S) return;
+  if (!S || devOpen) return;
   const all = [...S.devices, ...S.phones];
   const zones = all.map(d => `<div class="dz" data-dz="${d.id}" data-name="${esc(d.name)}">${icon(devIcon(d))}${esc(d.name)}<small>${d.state === 'offline' ? (d.kind === 'phone' ? '放进它的收件箱' : '上线后自动送达') : '在线'}</small></div>`);
   if (S.cloud.ready) zones.push(`<div class="dz" data-dz="cloud" data-name="小云">${icon('cloud')}小云<small>放上去，在哪都能下载</small></div>`);

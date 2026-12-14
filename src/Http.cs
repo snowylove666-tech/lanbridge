@@ -53,8 +53,9 @@ sealed class Res {
   sb.Append("HTTP/1.1 ").Append(status).Append(' ').Append(Reason(status)).Append("\r\n");
   sb.Append("Content-Type: ").Append(type).Append("\r\n");
   sb.Append("Content-Length: ").Append(length.ToString(CultureInfo.InvariantCulture)).Append("\r\n");
-  sb.Append("Cache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n");
-  if (extra != null) foreach (var kv in extra) sb.Append(kv.Key).Append(": ").Append(kv.Value).Append("\r\n");
+  string cache = extra != null && extra.TryGetValue("Cache-Control", out var cc) ? cc : "no-store";
+  sb.Append("Cache-Control: ").Append(cache).Append("\r\nX-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n");
+  if (extra != null) foreach (var kv in extra) if (kv.Key != "Cache-Control") sb.Append(kv.Key).Append(": ").Append(kv.Value).Append("\r\n");
   if (Close) sb.Append("Connection: close\r\n");
   sb.Append("\r\n");
   var h = Encoding.UTF8.GetBytes(sb.ToString()); s.Write(h, 0, h.Length);

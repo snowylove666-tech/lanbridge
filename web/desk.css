@@ -414,3 +414,75 @@ main { max-width: 1100px; margin: 0; padding: 8px 28px 60px; }
 .ctbox { display: flex; gap: 10px; align-items: flex-end; margin: 0 0 12px; }
 .ctbox textarea { flex: 1; min-height: 58px; resize: vertical; line-height: 1.5; }
 .fi.ctext .ctx { margin-top: 3px; font-size: 13.5px; line-height: 1.5; white-space: pre-wrap; word-break: break-word; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; user-select: text; }
+/* ── 设备页 ── */
+.hist .dwrap { max-width: 1120px; }
+.dpage { display: grid; grid-template-columns: 260px 1fr; gap: 18px; align-items: start; margin-top: 6px; }
+.dcard { position: sticky; top: 64px; padding: 22px 18px; border-radius: var(--radius); background: var(--panel); border: 1px solid var(--line); box-shadow: var(--shadow); display: flex; flex-direction: column; align-items: center; text-align: center; gap: 6px; }
+.dbig { position: relative; width: 84px; height: 84px; border-radius: 24px; display: grid; place-items: center; background: var(--line2); color: var(--ink2); margin-bottom: 6px; }
+.dbig svg { width: 40px; height: 40px; }
+.dcard.online .dbig { background: var(--accent-soft); color: var(--accent); }
+.dbig .dot { position: absolute; right: 6px; bottom: 6px; width: 12px; height: 12px; border: 2px solid var(--panel); }
+.dcard .dn { font-size: 17px; font-weight: 700; word-break: break-all; }
+.dcard .dst { font-size: 12.5px; color: var(--muted); }
+.droute { display: flex; align-items: flex-start; gap: 6px; margin-top: 8px; padding: 8px 10px; border-radius: 10px; background: var(--bg); font-size: 12.5px; color: var(--ink2); text-align: left; line-height: 1.5; }
+.droute svg { width: 15px; height: 15px; flex: none; margin-top: 2px; color: var(--accent); }
+.dwarn { font-size: 12.5px; color: var(--bad); }
+.dacts { display: flex; flex-direction: column; gap: 6px; width: 100%; margin-top: 12px; }
+.dacts .btn { width: 100%; }
+.dgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 16px; align-items: start; }
+.dbox { padding: 16px 18px 18px; border-radius: var(--radius); background: var(--panel); border: 1px solid var(--line); box-shadow: var(--shadow); min-width: 0; }
+.dbox.dtext { grid-column: 1 / -1; }
+.dbh { display: flex; align-items: center; gap: 8px; margin-bottom: 12px; }
+.dbh h3 { margin: 0; font-size: 15px; }
+.dbh > svg { width: 17px; height: 17px; color: var(--accent); }
+.dempty { padding: 26px 12px; text-align: center; color: var(--muted); font-size: 13px; line-height: 1.6; }
+.pwall { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
+.pwall figure { position: relative; margin: 0; aspect-ratio: 1; border-radius: 8px; overflow: hidden; background: var(--line2); }
+.pwall img { width: 100%; height: 100%; object-fit: cover; cursor: zoom-in; display: block; }
+.pwall figcaption { position: absolute; right: 4px; bottom: 4px; display: flex; gap: 4px; opacity: 0; transition: opacity .15s; }
+.pwall figure:hover figcaption { opacity: 1; }
+.pwall figcaption .iconbtn { width: 28px; height: 28px; background: color-mix(in srgb, var(--panel) 88%, transparent); box-shadow: var(--shadow); }
+.pwall figcaption svg { width: 15px; height: 15px; }
+.dvtabs { display: flex; gap: 18px; border-bottom: 1px solid var(--line); margin: -4px 0 12px; }
+.dvtabs button { padding: 6px 0 9px; font-size: 13.5px; color: var(--muted); border-bottom: 2px solid transparent; margin-bottom: -1px; }
+.dvtabs button.on { color: var(--ink); font-weight: 700; border-bottom-color: var(--accent); }
+.dvtabs em { font-style: normal; font-size: 11.5px; color: var(--muted); }
+.dz.dzin { width: auto; height: auto; min-height: 200px; padding: 22px 16px; border-radius: 14px; text-align: center; font-weight: 400; transform: none; }
+.dz.dzin b { font-size: 14px; }
+.dz.dzin svg { width: 30px; height: 30px; }
+.dz.dzin.over { transform: none; }
+.dzbtns { display: flex; gap: 8px; margin-top: 4px; }
+.dzbtns svg { width: 15px !important; height: 15px !important; }
+.dvfiles, .dtexts { list-style: none; margin: 0; padding: 0; }
+.dvfiles li { display: flex; align-items: center; gap: 10px; padding: 8px 2px; border-top: 1px solid var(--line2); }
+.dvfiles li:first-child { border-top: 0; }
+.dfi { width: 26px; height: 26px; border-radius: 8px; display: grid; place-items: center; flex: none; }
+.dfi svg { width: 14px; height: 14px; stroke-width: 2.4; }
+.dfi.in { background: color-mix(in srgb, var(--teal) 16%, transparent); color: var(--teal); }
+.dfi.out { background: var(--accent-soft); color: var(--accent); }
+.dfn { font-size: 13px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dfs { font-size: 12px; color: var(--muted); }
+.dfs .bad { color: var(--bad); }
+.dvfiles .iconbtn { width: 28px; height: 28px; }
+.dvfiles .iconbtn svg { width: 15px; height: 15px; }
+.dtexts li { padding: 10px 2px; border-top: 1px solid var(--line2); }
+.dtexts li:first-child { border-top: 0; }
+.dtt { white-space: pre-wrap; word-break: break-word; font-size: 13.5px; color: var(--ink2); max-height: 4.6em; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; }
+.dts { display: flex; align-items: center; gap: 8px; margin-top: 4px; font-size: 12px; color: var(--muted); }
+.dts .btn { margin-left: auto; }
+.dev.bub:not(.add):not(.cloud) { cursor: pointer; }
+@media (max-width: 860px) { .dpage { grid-template-columns: 1fr; } .dcard { position: static; } .dgrid { grid-template-columns: 1fr; } }
+
+/* ── 提示条 ── */
+#tips:empty { display: none; }
+#tips { display: grid; gap: 10px; margin-bottom: 18px; }
+.tip { position: relative; display: flex; align-items: center; gap: 14px; padding: 14px 44px 14px 16px; border-radius: var(--radius); background: var(--accent-soft); border: 1px solid color-mix(in srgb, var(--accent) 18%, transparent); }
+.tip .tic { width: 38px; height: 38px; border-radius: 12px; display: grid; place-items: center; flex: none; background: var(--panel); color: var(--accent); }
+.tip .tic svg { width: 19px; height: 19px; }
+.tip b { font-size: 14px; }
+.tip p { margin: 2px 0 0; font-size: 12.5px; color: var(--ink2); line-height: 1.55; }
+.tip .tacts { display: flex; gap: 8px; flex: none; }
+.tip .tx { position: absolute; top: 6px; right: 6px; width: 28px; height: 28px; color: var(--muted); }
+.tip .tx svg { width: 14px; height: 14px; }
+body.page-feed #tips { display: none !important; }
+@media (max-width: 720px) { .tip { flex-wrap: wrap; } .tip .tacts { width: 100%; justify-content: flex-end; } }

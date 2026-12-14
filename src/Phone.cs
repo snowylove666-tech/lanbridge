@@ -132,7 +132,7 @@ sealed class PhoneHub {
   Phone p; bool bump;
   lock (Gate) {
    p = C.phones.FirstOrDefault(x => x.hash == h || (x.hashes != null && x.hashes.Contains(h))) ?? throw new ApiError(401, "这部手机已被电脑移除，请重新扫码连接");
-   bump = Util.Ms() - p.seen > 20000; p.seen = Util.Ms();
+   bump = Util.Ms() - p.seen > 20000 || p.viaRelay != (q.Via != null); p.seen = Util.Ms(); p.viaRelay = q.Via != null;
   }
   if (bump) app.Changes.Bump();
   return p;
@@ -161,7 +161,12 @@ sealed class PhoneHub {
   if (text.Length == 0) throw new ApiError(400, "没有文字");
   if (text.Length > 4 * 1024 * 1024) throw new ApiError(413, "文字太长");
   if (C.paused) throw new ApiError(503, "电脑上的轻桥暂停了");
+  bool same = app.Hub.IsCurrent("text", text, null);
   if (!app.Clip.WriteText(text)) throw new ApiError(409, "电脑剪贴板正被别的程序占用，请再试一次");
+  if (same) { // 手机刚从电脑复制的，又发了回来：电脑和其他设备本来就有，不再算一次新复制
+   lock (Gate) { p.baseline = Crypto.Sha(text); p.init = true; p.lastClip = app.Hub.Latest?.id; app.Save(); }
+   return new { ok = true, same = true, message = "电脑剪贴板里已经是这段文字了" };
+  }
   app.Hub.LocalCopy("text", text, null, p.name);
   lock (Gate) { p.baseline = Crypto.Sha(text); p.init = true; p.lastClip = app.Hub.Latest?.id; app.Save(); }
   app.History.Add(p, "text", text, null);
@@ -251,7 +256,7 @@ sealed class PhoneHub {
  }
 
  static readonly Dictionary<string, byte[]> thumbs = new Dictionary<string, byte[]>(); static readonly List<string> thumbKeys = new List<string>();
- static byte[] ThumbOf(string path, FileInfo fi, int max) {
+ internal static byte[] ThumbOf(string path, FileInfo fi, int max) {
   string key = path + "|" + fi.Length + "|" + fi.LastWriteTimeUtc.Ticks + "|" + max;
   lock (thumbs) if (thumbs.TryGetValue(key, out var hit)) return hit;
   byte[] data;

@@ -146,6 +146,7 @@ sealed class Router {
      var h = app.History.Find(q.Q("id")); var f = h?.files.FirstOrDefault();
      if (f?.path == null || !File.Exists(f.path)) throw new ApiError(404, "没有图片");
      if (new FileInfo(f.path).Length > 64 * 1024 * 1024) throw new ApiError(413, "图片太大");
+     if (Small(q, f.path, res)) return;
      res.Bytes(File.ReadAllBytes(f.path), PhoneHub.MimeOf(f.path)); return;
     }
    }
@@ -178,7 +179,7 @@ sealed class Router {
    case "cloud-download": app.Cloud.Download(d.Get("id")); break;
    case "cloud-delete": app.Cloud.Delete(d.Get("id")); break;
    case "cloud-text": app.Cloud.PutText(d.Get("text"), null); break;
-   case "cloud-copy": if (!app.Clip.WriteText(app.Cloud.ReadText(d.Get("id")), true)) throw new ApiError(500, "没能放进剪贴板"); break;
+   case "cloud-copy": if (!app.Hub.PutBack("text", app.Cloud.ReadText(d.Get("id")), null)) throw new ApiError(500, "没能放进剪贴板"); break;
    case "history-remove": app.History.Remove(d.Get("id")); break;
    case "history-clear": app.History.Clear(d.Get("phone")); break;
    case "pair-refresh": app.Phones.RefreshPair(); break;
@@ -273,11 +274,11 @@ sealed class Router {
  void HistoryCopy(string id) {
   var h = app.History.Find(id) ?? throw new ApiError(404, "这条已经删掉了");
   bool ok;
-  if (h.kind == "text") ok = app.Clip.WriteText(h.text ?? "", true);
+  if (h.kind == "text") ok = app.Hub.PutBack("text", h.text ?? "", null);
   else {
    var paths = h.files.Where(f => f.path != null && File.Exists(f.path)).Select(f => f.path).ToArray();
    if (paths.Length == 0) throw new ApiError(404, "文件已被移动或删除");
-   ok = h.kind == "image" && paths.Length == 1 ? app.Clip.WriteImage(paths[0], true) : app.Clip.WriteFiles(paths, true);
+   ok = app.Hub.PutBack(h.kind == "image" && paths.Length == 1 ? "image" : "files", null, paths);
   }
   if (!ok) throw new ApiError(409, "剪贴板正被别的程序占用，请再试一次");
  }
@@ -296,7 +297,18 @@ sealed class Router {
   var file = f?.files.ElementAtOrDefault(i);
   if (file?.path == null || !File.Exists(file.path)) throw new ApiError(404, "没有图片");
   var fi = new FileInfo(file.path); if (fi.Length > 64 * 1024 * 1024) throw new ApiError(413, "图片太大");
+  if (Small(q, file.path, res)) return;
   res.Bytes(File.ReadAllBytes(file.path), PhoneHub.MimeOf(file.path));
+ }
+ /// <summary>w=像素：给缩小的图（设备页的照片墙一次显示十几张，原图太大）。认不出的格式照旧给原图。</summary>
+ static bool Small(Req q, string path, Res res) {
+  if (!int.TryParse(q.Q("w"), out int w) || w < 64 || w > 1600) return false;
+  string type = PhoneHub.MimeOf(path);
+  if (type != "image/png" && type != "image/jpeg" && type != "image/bmp" && type != "image/gif") return false;
+  byte[] b = null; try { b = PhoneHub.ThumbOf(path, new FileInfo(path), w); } catch { }
+  if (b == null) return false;
+  // 同一条记录的缩小图不会变：让界面重画时直接用缓存，不再读一遍文件
+  res.Bytes(b, "image/jpeg", 200, new Dictionary<string, string> { ["Cache-Control"] = "private, max-age=3600" }); return true;
  }
 
  public string PairUrl(string ip) => "http://" + ip + ":" + app.Opt.Port + "/?p=" + app.Phones.PairSecret; // 用 ?p= 不用 #p=：有的扫码器（如微信）会把 # 转成 %23，中转就不认这个地址
@@ -310,7 +322,7 @@ sealed class Router {
     addr = l.ViaRelay ? null : l.Url != null ? new Uri(l.Url).Host : l.M.addrs.FirstOrDefault(), route = l.ViaRelay && l.State != "offline" ? "relay" : "lan", seen = l.M.seen, pending = l.Pending.Count,
     text = l.PeerText, files = l.PeerFiles, paused = l.PeerPaused
    }).OrderBy(x => x.state == "offline" ? 1 : 0).ThenBy(x => x.name).ToList();
-   var phones = C.phones.Select(p => new { id = "phone:" + p.id, kind = "phone", name = p.name, form = "phone", state = now - p.seen < 40000 ? "online" : "offline", seen = p.seen, auto = p.swapAt }).ToList();
+   var phones = C.phones.Select(p => new { id = "phone:" + p.id, kind = "phone", name = p.name, form = "phone", state = now - p.seen < 40000 ? "online" : "offline", seen = p.seen, auto = p.swapAt, route = p.viaRelay ? "relay" : "lan" }).ToList();
    return new {
     rev = app.Changes.Rev, version = Program.Version,
     me = new { id = C.deviceId, name = C.deviceName, form = Shell.Form, port = app.Opt.Port, ip = addrs.FirstOrDefault()?.Ip.ToString() ?? "127.0.0.1", mdns = app.MdnsName, addrs = addrs.Select(a => new { ip = a.Ip.ToString(), name = a.Name, good = a.Score >= 0 }).ToList() },

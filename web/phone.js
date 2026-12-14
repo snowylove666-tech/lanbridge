@@ -92,7 +92,7 @@ async function loop() {
       if (!r.ok) { // 中转在，电脑不在（关机、睡眠、轻桥没运行）：留在原页面等它回来
         offline = true;
         if (!S) { const c = cachedS(); if (c) S = Object.assign({ clip: null, inbox: [], cloud: -1, paused: false, auto: 0, hist: 0 }, c); }
-        if (S) { render(); refreshCloud(); } else { setConn('电脑不在线', false); $('app').innerHTML = offlineCard(); }
+        if (S) { bgRender(); refreshCloud(); } else { setConn('电脑不在线', false); $('app').innerHTML = offlineCard(); }
         await sleep(4000); continue;
       }
       offline = false;
@@ -103,7 +103,7 @@ async function loop() {
       const pv = (document.querySelector('meta[name=lb-ver]') || {}).content;
       if (pv && S.ver && S.ver !== pv && sessionStorage.getItem('lb-reloaded') !== S.ver) { sessionStorage.setItem('lb-reloaded', S.ver); alive = false; location.reload(); return; }
       if (!viaRelay && S.relay) { alive = false; location.replace(S.relay + '#t=' + encodeURIComponent(token) + '&moved=1'); return; }
-      render();
+      bgRender();
       refreshCloud(); refreshHist();
     } catch { setConn(navigator.onLine === false ? '手机没有网络' : '连不上电脑', false); await sleep(2000); }
   }
@@ -144,17 +144,16 @@ function sendCard() {
     ${canRead() ? `<button class="btn primary big" id="readClip" style="width:100%;margin-bottom:10px">${icon('copy')}发送手机剪贴板</button>` : ''}
     <textarea class="input" id="text" placeholder="长按这里 → 粘贴，自动发到电脑"></textarea>
     <div class="actions">
-      <button class="btn line big" id="pick">${icon('image')}照片 / 文件</button>
+      <button class="btn line big" id="pick">${pickLabel('send')}</button>
       <button class="btn primary big" id="sendText">${icon('send')}发送文字</button>
     </div>
     <label class="check"><span class="switch"><input type="checkbox" id="toClip" ${sendToClip ? 'checked' : ''}><span></span></span>照片、文件也放进电脑剪贴板（电脑上直接 Ctrl+V）</label>
     <div id="ups">${upsHtml()}</div>
-    <input type="file" id="files" multiple hidden>
   </div>`;
 }
 
 function upsHtml(cloud) {
-  return uploads.filter(u => !!u.cloud === !!cloud).map(u => `<div class="up"><div class="row"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:70%">${esc(u.name)}</span><span>${u.err ? '<span style="color:var(--bad)">' + esc(u.err) + '</span>' : u.done ? (u.cloud ? '✓ 电脑正在放到小云' : '✓ 已发到电脑') : Math.round(u.p * 100) + '%'}</span></div>${u.done || u.err ? '' : `<div class="bar"><i style="width:${(u.p * 100).toFixed(1)}%"></i></div>`}</div>`).join('');
+  return uploads.filter(u => !!u.cloud === !!cloud).map(u => `<div class="up"><div class="row"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:70%">${esc(u.name)}</span><span>${u.err ? '<span style="color:var(--bad)">' + esc(u.err) + '</span>' : u.done ? (u.cloud ? '✓ 电脑正在放到小云' : '✓ 已发到电脑') : u.p > 0 ? Math.round(u.p * 100) + '%' : '正在发送…'}</span></div>${u.done || u.err ? '' : `<div class="bar"><i style="width:${(u.p * 100).toFixed(1)}%"></i></div>`}</div>`).join('');
 }
 
 // 之前的：电脑剪贴板的历史（文字点一下复制，图片点开保存）。可以清空，也可以设多少天自动清理。
@@ -163,7 +162,7 @@ async function refreshHist(force) {
   const k = S && S.hist; if (k === undefined) return;
   if (!force && k === histKey) return;
   histKey = k;
-  try { hist = await call('/api/phone/history'); render(); } catch { }
+  try { hist = await call('/api/phone/history'); bgRender(); } catch { }
 }
 function histCard(full) {
   if (!hist) return '';
@@ -212,12 +211,12 @@ async function refreshCloud() {
     if (cloudKey === 'direct' && Date.now() - cloudAt < 30000) return;
     cloudKey = 'direct'; cloudAt = Date.now();
     try { cloudList = await poolList(); } catch (e) { cloudList = null; toast(e.message, true); }
-    render(); return;
+    bgRender(); return;
   }
   const k = S && S.cloud; if (k === undefined || k < 0) { cloudList = null; return; }
   if (k === cloudKey && Date.now() - cloudAt < 60000) return;
   cloudKey = k; cloudAt = Date.now();
-  try { const r = await call('/api/phone/cloud'); cloudList = r.ready ? r : null; render(); } catch { }
+  try { const r = await call('/api/phone/cloud'); cloudList = r.ready ? r : null; bgRender(); } catch { }
 }
 function cloudCard() {
   if (!cloudList) return '';
@@ -229,9 +228,8 @@ function cloudCard() {
     <div class="actions"><button class="btn primary big" id="cloudSave">${icon('cloud')}存到小云</button></div>
     ${cloudList.files.length ? '' : '<div class="empty">存进来的文字、照片、文件，组里的电脑和这部手机在哪都能拿到，文件也可以把链接发给别人。放进来 3 天后自动删除。</div>'}
     ${cloudList.files.slice(0, 30).map(row).join('')}
-    <div class="actions"><button class="btn soft big" id="cloudPick">${icon('upload')}放照片 / 文件到小云</button></div>
+    <div class="actions"><button class="btn soft big" id="cloudPick">${pickLabel('cloud')}</button></div>
     <div id="cups">${upsHtml(true)}</div>
-    <input type="file" id="cloudFiles" multiple hidden>
   </div>`;
 }
 
@@ -268,8 +266,58 @@ function banners() {
     ${inWeChat() ? '<div class="banner">现在是在微信里打开的：微信里不能放到主屏幕，复制也常被拦。请点右上角 <b>···</b> → <b>在默认浏览器中打开</b>（Safari），以后都从那边用。</div>' : ''}`;
 }
 
+// 右上角“更新”：放到主屏幕的轻桥没有浏览器的刷新按钮，点这里重新载入网页（电脑上的轻桥升级了也靠它换新版）。
+$('conn').insertAdjacentHTML('afterend', `<button class="iconbtn reload" id="reload" aria-label="更新" title="更新">${icon('refresh')}</button>`);
+$('reload').onclick = () => {
+  const b = $('reload'); if (b.classList.contains('busy')) return;
+  b.classList.add('busy'); alive = false;
+  try { sessionStorage.removeItem('lb-reloaded'); } catch { }
+  setTimeout(() => location.reload(), 120); // 先让转圈显示出来
+};
+function markNewVersion() {
+  const pv = (document.querySelector('meta[name=lb-ver]') || {}).content;
+  const b = $('reload'); if (b) b.classList.toggle('new', !!(S && S.ver && pv && S.ver !== pv));
+}
+
+// 手指按在屏幕上时（以及刚松开的一小会儿，点击还没触发）后台不重画页面：重画会把按着的按钮换掉，这次点击就丢了。
+let touching = false, touchUp = 0, bgWait = null;
+addEventListener('pointerdown', () => { touching = true; }, true);
+const lift = () => { touching = false; touchUp = Date.now(); if (bgWait) bgRender(); };
+addEventListener('pointerup', lift, true); addEventListener('pointercancel', lift, true);
+function bgRender() {
+  clearTimeout(bgWait); bgWait = null;
+  const wait = touching ? 300 : 450 - (Date.now() - touchUp);
+  if (wait > 0) { bgWait = setTimeout(bgRender, wait); return; }
+  render();
+}
+
+// 选照片 / 文件用一个常驻、不随页面重画的选择框。以前它在页面里：相册开着时页面一重画，
+// 选好的照片落在旧的框上，新框是空的，点了发送就没反应。
+const picker = document.createElement('input');
+picker.type = 'file'; picker.multiple = true; picker.hidden = true; picker.id = 'lbPicker';
+document.body.appendChild(picker);
+let picking = null, pickFor = 'send', pickTimer = null;
+const PICK_BTN = { send: ['pick', 'image', '照片 / 文件'], cloud: ['cloudPick', 'upload', '放照片 / 文件到小云'], off: ['offPick', 'upload', '照片 / 文件存到小云'] };
+function pickLabel(kind) { const [, ic, l] = PICK_BTN[kind]; return picking === kind ? '<span class="spin"></span>正在读取照片…' : icon(ic) + l; }
+function pickShow() { for (const k in PICK_BTN) { const b = $(PICK_BTN[k][0]); if (b) b.innerHTML = pickLabel(k); } }
+function pickDone() { picking = null; clearTimeout(pickTimer); pickShow(); }
+function pickFiles(kind) {
+  picker.value = ''; picking = pickFor = kind; pickShow();
+  clearTimeout(pickTimer); pickTimer = setTimeout(pickDone, 25000); // 不支持“取消”事件的老系统：过一会儿自己恢复
+  picker.click();
+}
+picker.addEventListener('change', () => {
+  const kind = pickFor, fs = [...picker.files]; picker.value = ''; pickDone();
+  if (!fs.length) return;
+  if (kind === 'off' || (kind === 'cloud' && offline)) poolUpload(fs); else upload(fs, kind === 'cloud');
+});
+picker.addEventListener('cancel', pickDone);
+// 相册关了又点了页面（取消了）：按钮恢复。选了照片时 change 会稍后到，照常发送。
+addEventListener('pointerdown', e => { if (picking && !e.target.closest('#pick,#cloudPick,#offPick')) pickDone(); }, true);
+
 function render() {
   setConn(offline ? '电脑不在线' : S.pc, !offline);
+  markNewVersion();
   drawTabs();
   if (view === 'wizard') { renderWizard(); return; }
   if (view === 'hist') { renderHist(); return; }
@@ -307,8 +355,7 @@ function renderCloud() {
   const off = S && (S.cloud === undefined || S.cloud < 0);
   $('app').innerHTML = `${banners()}${cloudCard() || `<div class="card"><div class="ct">${icon('cloud')}小云</div><div class="empty">${offline ? (canDirect() ? '正在读取小云…' : '电脑不在线。下次电脑开着时打开一次这个网页，以后电脑关着也能直接用小云。') : off ? '小云要电脑上的轻桥开着“跨网络”才能用。在电脑上打开轻桥 → 设置 → 跨网络，打开后这里就会出现。' : '正在读取小云…'}</div></div>`}`;
   if ($('cloudText')) $('cloudText').value = keep;
-  if ($('cloudPick')) $('cloudPick').onclick = () => $('cloudFiles').click();
-  if ($('cloudFiles')) $('cloudFiles').onchange = () => { const fs = [...$('cloudFiles').files]; if (offline) poolUpload(fs); else upload(fs, true); $('cloudFiles').value = ''; };
+  if ($('cloudPick')) $('cloudPick').onclick = () => pickFiles('cloud');
   if ($('cloudSave')) $('cloudSave').onclick = async () => {
     const t = $('cloudText').value;
     if (!t.trim()) { toast('先输入或粘贴文字', true); $('cloudText').focus(); return; }
@@ -397,9 +444,8 @@ function renderOffline() {
       <div class="setp">电脑现在关着。文字、照片先存进小云，<b>电脑开机后会在“动态”里收到</b>；在小云页也能随时复制、下载。</div>
       <textarea class="input ctin" id="offText" rows="4" placeholder="输入或粘贴文字"></textarea>
       <div class="actions"><button class="btn primary big" id="offSave">${icon('cloud')}存到小云</button></div>
-      <div class="actions"><button class="btn soft big" id="offPick">${icon('upload')}照片 / 文件存到小云</button></div>
-      <div id="cups">${upsHtml(true)}</div>
-      <input type="file" id="offFiles" multiple hidden></div>`
+      <div class="actions"><button class="btn soft big" id="offPick">${pickLabel('off')}</button></div>
+      <div id="cups">${upsHtml(true)}</div></div>`
     : `<div class="card"><div class="ct">${icon('cloud')}电脑不在线</div><div class="setp">电脑开机、轻桥运行后这里会自己恢复。下次电脑开着时打开一次这个网页，以后电脑关着也能把文字、照片先存进小云。</div></div>`}`;
   if (!can) return;
   $('offSave').onclick = async () => {
@@ -407,8 +453,7 @@ function renderOffline() {
     try { await poolPutText($('offText').value); $('offText').value = ''; toast('已存到小云，电脑开机后会收到'); cloudKey = null; refreshCloud(); }
     catch (e) { toast(e.message, true); } finally { b.disabled = false; }
   };
-  $('offPick').onclick = () => $('offFiles').click();
-  $('offFiles').onchange = () => { poolUpload([...$('offFiles').files]); $('offFiles').value = ''; };
+  $('offPick').onclick = () => pickFiles('off');
 }
 
 function renderSet() {
@@ -493,8 +538,7 @@ function bind() {
     if (files && files.length) { e.preventDefault(); upload(files); return; }
     setTimeout(() => { const v = $('text').value; if (v.trim()) sendText(v); }, 30);
   });
-  $('pick').onclick = () => $('files').click();
-  $('files').onchange = () => { upload([...$('files').files]); $('files').value = ''; };
+  $('pick').onclick = () => pickFiles('send');
   $('toClip').onchange = e => { sendToClip = e.target.checked; localStorage.setItem(K + 'clip', sendToClip ? '1' : '0'); };
   if ($('movedX')) $('movedX').onclick = () => { localStorage.removeItem(K + 'moved'); render(); };
   if ($('tapX')) $('tapX').onclick = () => { localStorage.setItem(K + 'tapTip', '1'); render(); };
